@@ -1,11 +1,11 @@
-# van-escolar-backend
+# schoolvan-api
 
 API do app de gestão de van escolar: alunos que a van leva, contratos, mensalidades, pagamentos e quem está em atraso, com notificação push para quem opera a van. Projeto de estudo, feito para rodar de graça.
 
 São dois repositórios:
 
-- **`van-escolar-backend`** (este): API em NestJS 12 (ESM, Node 24, OpenTelemetry, pino). Nasceu do [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest).
-- **`van-escolar-mobile`**: app em **React Native com Expo**, só para **Android**, usado pelas pessoas que operam a van. Ver [App mobile](#app-mobile-react-native).
+- **`schoolvan-api`** (este): API em NestJS 12 (ESM, Node 24, OpenTelemetry, pino). Nasceu do [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest).
+- **`schoolvan-app`**: app em **React Native com Expo**, só para **Android**, usado pelas pessoas que operam a van. Ver [App mobile](#app-mobile-react-native).
 
 > **Estado atual:** o código ainda é o do esqueleto. Este README é o desenho alvo e a ordem de construção está em [Roadmap](#roadmap).
 
@@ -44,7 +44,7 @@ São dois repositórios:
 
 ## App mobile (React Native)
 
-O cliente desta API é um app React Native, só Android, no repositório `van-escolar-mobile`. Quem usa são os membros da operação (as pessoas que operam a van). Os pais não têm app.
+O cliente desta API é um app React Native, só Android, no repositório `schoolvan-app`. Quem usa são os membros da operação (as pessoas que operam a van). Os pais não têm app.
 
 | Peça | Escolha | Por quê |
 |---|---|---|
