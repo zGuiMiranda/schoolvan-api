@@ -2,13 +2,17 @@
 
 API do app de gestão de van escolar: alunos que a van leva, contratos, mensalidades, pagamentos e quem está em atraso, com notificação push para quem opera a van. Projeto de estudo, feito para rodar de graça.
 
-O app é Android-only, em React Native, num repositório separado (`van-escolar-mobile`). Este repositório nasceu do [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest) (NestJS 12, ESM, Node 24, OpenTelemetry, pino).
+São dois repositórios:
+
+- **`van-escolar-backend`** (este): API em NestJS 12 (ESM, Node 24, OpenTelemetry, pino). Nasceu do [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest).
+- **`van-escolar-mobile`**: app em **React Native com Expo**, só para **Android**, usado pelas pessoas que operam a van. Ver [App mobile](#app-mobile-react-native).
 
 > **Estado atual:** o código ainda é o do esqueleto. Este README é o desenho alvo e a ordem de construção está em [Roadmap](#roadmap).
 
 ## Sumário
 
 - [Princípios](#princípios)
+- [App mobile (React Native)](#app-mobile-react-native)
 - [Escopo](#escopo)
 - [Glossário](#glossário)
 - [Regras de negócio](#regras-de-negócio)
@@ -37,6 +41,37 @@ O app é Android-only, em React Native, num repositório separado (`van-escolar-
 3. **Dinheiro não some.** Pagamento lançado não se apaga: se estorna, com quem e por quê.
 4. **Idempotência em tudo que repete.** Job que roda duas vezes, mensagem entregue duas vezes e toque duplo no botão produzem o mesmo resultado que uma vez.
 5. **Bem estruturado de propósito.** Fila, outbox e eventos existem também como estudo: o volume não exige, o aprendizado sim.
+
+## App mobile (React Native)
+
+O cliente desta API é um app React Native, só Android, no repositório `van-escolar-mobile`. Quem usa são os membros da operação (as pessoas que operam a van). Os pais não têm app.
+
+| Peça | Escolha | Por quê |
+|---|---|---|
+| Base | Expo com **dev build** (não o Expo Go) | Login Google nativo e leitura de notificações do banco exigem código nativo, que o Expo Go não carrega |
+| Plataforma | Só Android | Simplifica build, push e o `NotificationListenerService` da fase 6, que não existe no iOS |
+| Build do APK | `eas build --local` ou `npx expo run:android` | Gratuito, sem gastar a cota de build na nuvem do EAS |
+| Login | `@react-native-google-signin/google-signin` | Login nativo; o ID token vai para `POST /auth/google` (ver [Autenticação no app](#autenticação-no-app)) |
+| Tokens | `expo-secure-store` | Guarda access e refresh no Android Keystore, nunca no AsyncStorage |
+| Dados da API | TanStack Query | Cache, refetch ao voltar para o app, e invalidação depois de lançar pagamento |
+| Client da API | Gerado do OpenAPI desta API (`openapi-typescript` ou `orval`) | O contrato não diverge entre os repositórios: campo renomeado aqui quebra o build lá |
+| Push | `expo-notifications` com Firebase Cloud Messaging | Gratuito; o token do aparelho vai para `POST /devices` |
+| Deep link | Do push para a tela certa (atrasos, pagamento, sugestão) | O toque no resumo diário abre a lista de quem deve |
+| Cobrança por WhatsApp | Link `wa.me` com a mensagem pronta, aberto pelo app | Gratuito e sem API; fica disponível, mas cobrar não é o foco agora |
+| Leitura do Pix recebido (fase 6) | `NotificationListenerService` via módulo nativo (config plugin do Expo) | Lê só a lista fixa de apps de banco e envia só valor, nome do pagador e horário |
+| Offline | Não no MVP | Sincronização offline é um projeto à parte; o app exige conexão |
+
+**Telas do MVP**
+
+- Login com Google
+- Painel: a receber no mês, recebido, em atraso, quem deve
+- Alunos (filtro por escola e período) e cadastro de aluno, responsável e escola
+- Contrato do aluno, com valor do primeiro mês e encerramento (só `admin`)
+- Mensalidades do aluno, com situação e pagamentos de cada uma
+- Lançar pagamento e estornar (estorno só `admin`)
+- Membros e convites (só `admin`)
+
+As telas escondem o que o papel do usuário não pode fazer, mas quem decide é a API: o app nunca é a barreira de permissão.
 
 ## Escopo
 
