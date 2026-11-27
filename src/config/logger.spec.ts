@@ -17,7 +17,7 @@ const requestTo = (url: string) =>
   ({ id: 7, method: 'GET', url }) as IncomingMessage & { id: number };
 
 describe('buildLoggerParams', () => {
-  it('usa pino-pretty só em desenvolvimento', () => {
+  it('uses pino-pretty only in development', () => {
     expect(
       pinoHttpOf({ NODE_ENV: 'development', LOG_LEVEL: 'info' }).transport,
     ).toEqual({
@@ -28,7 +28,7 @@ describe('buildLoggerParams', () => {
     ).toBeUndefined();
   });
 
-  it('não registra a query string, onde viajam o code e o state do OIDC', () => {
+  it('leaves out the query string, which carries the OIDC code and state', () => {
     const { serializers } = pinoHttpOf({
       NODE_ENV: 'production',
       LOG_LEVEL: 'info',
@@ -45,7 +45,7 @@ describe('buildLoggerParams', () => {
     });
   });
 
-  it('não registra os headers da resposta, onde viaja o cookie de sessão', () => {
+  it('leaves out response headers, which carry the session cookie', () => {
     const { serializers } = pinoHttpOf({
       NODE_ENV: 'production',
       LOG_LEVEL: 'info',
@@ -60,7 +60,7 @@ describe('buildLoggerParams', () => {
     });
   });
 
-  it('não loga o health check', () => {
+  it('does not log the health check', () => {
     const { autoLogging } = pinoHttpOf({
       NODE_ENV: 'production',
       LOG_LEVEL: 'info',

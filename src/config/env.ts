@@ -28,7 +28,7 @@ export function validateEnv(config: Record<string, unknown>): Env {
   const result = envSchema.safeParse(config);
   if (!result.success) {
     throw new Error(
-      `Variáveis de ambiente inválidas:\n${z.prettifyError(result.error)}`,
+      `Invalid environment variables:\n${z.prettifyError(result.error)}`,
     );
   }
   return result.data;

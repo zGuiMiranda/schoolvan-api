@@ -16,7 +16,7 @@ const ana: GoogleAccount = {
 const cookiePairs = (setCookie: string[] | undefined) =>
   (setCookie ?? []).map((cookie) => cookie.split(';')[0]);
 
-describe('login com Google (OIDC)', () => {
+describe('Google sign-in (OIDC)', () => {
   let app: NestExpressApplication;
 
   const http = () => request(app.getHttpServer());
@@ -45,7 +45,7 @@ describe('login com Google (OIDC)', () => {
     );
     if (!cookie)
       throw new Error(
-        `sem cookie de sessão: ${callback.status} ${JSON.stringify(callback.body)}`,
+        `no session cookie: ${callback.status} ${JSON.stringify(callback.body)}`,
       );
     return cookie;
   };
@@ -68,15 +68,15 @@ describe('login com Google (OIDC)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('protege as rotas por padrão', async () => {
+  it('protects routes by default', async () => {
     await http().get('/auth/me').expect(401);
   });
 
-  it('deixa o health aberto', async () => {
+  it('keeps health public', async () => {
     await http().get('/health').expect(200, { status: 'ok' });
   });
 
-  it('manda o navegador ao Google com PKCE S256, state e nonce', async () => {
+  it('sends the browser to Google with PKCE S256, state and nonce', async () => {
     const { location, cookies } = await startLogin();
     const params = new URL(location).searchParams;
 
@@ -95,7 +95,7 @@ describe('login com Google (OIDC)', () => {
     );
   });
 
-  it('completa o login, abre a sessão e volta para o frontend', async () => {
+  it('completes sign-in, opens a session and returns to the frontend', async () => {
     const callback = await signIn(ana);
 
     expect(callback.status).toBe(302);
@@ -111,7 +111,7 @@ describe('login com Google (OIDC)', () => {
     expect(me.body).toMatchObject({ email: 'ana@example.com', name: 'Ana' });
   });
 
-  it('reconhece o mesmo usuário num segundo login', async () => {
+  it('recognizes the same user on a second sign-in', async () => {
     const first = await http()
       .get('/auth/me')
       .set('Cookie', await sessionCookie(ana));
@@ -122,7 +122,7 @@ describe('login com Google (OIDC)', () => {
     expect(second.body.id).toBe(first.body.id);
   });
 
-  it('recusa o callback de outro navegador, sem o cookie da transação', async () => {
+  it('rejects a callback from another browser, without the transaction cookie', async () => {
     const { location } = await startLogin();
     const { code, state } = google.authorize(location, ana);
 
@@ -132,7 +132,7 @@ describe('login com Google (OIDC)', () => {
       .expect(400);
   });
 
-  it('não abre sessão para e-mail não verificado', async () => {
+  it('opens no session for an unverified email', async () => {
     const callback = await signIn({
       ...ana,
       sub: 'google-unverified',
@@ -147,14 +147,14 @@ describe('login com Google (OIDC)', () => {
     ).toBe(false);
   });
 
-  it('encerra a sessão no sign-out', async () => {
+  it('ends the session on sign-out', async () => {
     const cookie = await sessionCookie(ana);
 
     await http().post('/auth/sign-out').set('Cookie', cookie).expect(204);
     await http().get('/auth/me').set('Cookie', cookie).expect(401);
   });
 
-  it('barra sign-out disparado por outra origem', async () => {
+  it('blocks a sign-out sent from another origin', async () => {
     const cookie = await sessionCookie(ana);
 
     await http()

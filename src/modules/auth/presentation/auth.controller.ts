@@ -28,9 +28,9 @@ export class AuthController {
   @Get('oidc/:provider/login')
   @Redirect()
   @ApiOperation({
-    summary: 'Inicia o login',
+    summary: 'Starts sign-in',
     description:
-      'Redireciona o navegador para o provedor (hoje só google) com PKCE, state e nonce.',
+      'Redirects the browser to the provider (google only for now) with PKCE, state and nonce.',
   })
   login(@Param('provider') provider: string) {
     return this.oidc.start(provider);
@@ -40,9 +40,9 @@ export class AuthController {
   @Get('oidc/:provider/callback')
   @Redirect()
   @ApiOperation({
-    summary: 'Retorno do provedor',
+    summary: 'Provider callback',
     description:
-      'Valida o código e o ID token, cria a sessão em cookie e volta para o frontend.',
+      'Validates the code and the ID token, creates the cookie session and returns to the frontend.',
   })
   callback(
     @Param('provider') provider: string,
@@ -53,7 +53,7 @@ export class AuthController {
 
   @Get('me')
   @ApiCookieAuth()
-  @ApiOperation({ summary: 'Usuário da sessão atual' })
+  @ApiOperation({ summary: 'Current session user' })
   me(@CurrentUser() user: User) {
     return user;
   }
@@ -61,7 +61,7 @@ export class AuthController {
   @Post('sign-out')
   @HttpCode(204)
   @ApiCookieAuth()
-  @ApiOperation({ summary: 'Encerra a sessão atual' })
+  @ApiOperation({ summary: 'Ends the current session' })
   async signOut() {
     await this.signInService.signOut();
   }

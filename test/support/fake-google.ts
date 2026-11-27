@@ -96,7 +96,7 @@ export function createFakeGoogle({ clientId }: { clientId: string }) {
     if (url === JWKS_URI) return json({ keys: [jwk] });
     if (url === TOKEN_ENDPOINT)
       return exchangeCode(new URLSearchParams(init?.body as string));
-    throw new Error(`fake-google: requisição inesperada para ${url}`);
+    throw new Error(`fake-google: unexpected request to ${url}`);
   };
 
   const authorize = (authorizationUrl: string, account: GoogleAccount) => {

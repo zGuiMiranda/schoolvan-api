@@ -29,6 +29,8 @@ Nest's packages are ESM only, and this project is ESM too: relative imports end 
 
 ## This project
 
+**Language: English everywhere** - identifiers (variables, functions, classes, entities, tables, columns, enum values), test names, error messages, OpenAPI descriptions, docs and commit messages. The only Portuguese is user-facing text in the mobile app's UI.
+
 Backend of the school van management app (students, contracts, monthly charges, payments), started from `esqueleto-nest`. `README.md` holds the target design: domain rules, data model, RBAC, auth for the Android app, queue, notifications and phases. Read it before changing the domain. The code below still describes the skeleton it started from; parts of it (cookie session, in-memory stores) are replaced in phase 0 of the README.
 
 - `src/instrumentation.ts` starts OpenTelemetry and must load before anything else: every start script runs `node --import ./dist/instrumentation.js`. ESM needs that `--import`; importing it from `main.ts` alone leaves ESM modules uninstrumented. Exporters follow the standard `OTEL_*` variables: traces over OTLP, metrics as Prometheus on `OTEL_EXPORTER_PROMETHEUS_PORT` (9464), logs stay on pino.

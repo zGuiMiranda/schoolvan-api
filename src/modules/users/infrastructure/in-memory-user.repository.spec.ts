@@ -8,7 +8,7 @@ const identity = {
 };
 
 describe('InMemoryUserRepository', () => {
-  it('mantém o id do usuário entre logins da mesma identidade e atualiza o perfil', async () => {
+  it('keeps the user id across sign-ins of the same identity and updates the profile', async () => {
     const users = new InMemoryUserRepository();
 
     const first = await users.upsertByIdentity(identity);
@@ -25,7 +25,7 @@ describe('InMemoryUserRepository', () => {
     });
   });
 
-  it('separa identidades com o mesmo subject em provedores diferentes', async () => {
+  it('keeps identities with the same subject apart across providers', async () => {
     const users = new InMemoryUserRepository();
 
     const fromGoogle = await users.upsertByIdentity(identity);
@@ -37,7 +37,7 @@ describe('InMemoryUserRepository', () => {
     expect(fromOther.id).not.toBe(fromGoogle.id);
   });
 
-  it('devolve null para id desconhecido', async () => {
+  it('returns null for an unknown id', async () => {
     expect(await new InMemoryUserRepository().findById('nope')).toBeNull();
   });
 });

@@ -10,7 +10,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 export class HealthController {
   @Get()
   @ApiOperation({
-    summary: 'Liveness: responde 200 enquanto o processo atende',
+    summary: 'Liveness: answers 200 while the process is serving',
   })
   check() {
     return { status: 'ok' };

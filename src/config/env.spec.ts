@@ -8,7 +8,7 @@ const required = {
 };
 
 describe('validateEnv', () => {
-  it('aplica os padrões e converte os tipos', () => {
+  it('applies defaults and coerces types', () => {
     const env = validateEnv({
       ...required,
       PORT: '8080',
@@ -23,17 +23,17 @@ describe('validateEnv', () => {
     });
   });
 
-  it('não libera o store em memória sem pedido explícito', () => {
+  it('keeps in-memory storage off unless explicitly enabled', () => {
     expect(validateEnv(required).AUTH_ALLOW_IN_MEMORY_STORAGE).toBe(false);
   });
 
-  it('falha no boot nomeando a variável que falta', () => {
+  it('fails at boot naming the missing variable', () => {
     const { GOOGLE_CLIENT_SECRET: _omitted, ...incomplete } = required;
 
     expect(() => validateEnv(incomplete)).toThrow(/GOOGLE_CLIENT_SECRET/);
   });
 
-  it('deriva a origem do frontend e tira a barra final da URL pública', () => {
+  it('derives the frontend origin and strips the public URL trailing slash', () => {
     const env = validateEnv({
       ...required,
       PUBLIC_URL: 'https://api.example.com/',
@@ -44,7 +44,7 @@ describe('validateEnv', () => {
     expect(env.FRONTEND_ORIGIN).toBe('https://app.example.com');
   });
 
-  it('recusa URL inválida', () => {
+  it('rejects an invalid URL', () => {
     expect(() =>
       validateEnv({ ...required, FRONTEND_URL: 'localhost' }),
     ).toThrow(/FRONTEND_URL/);
