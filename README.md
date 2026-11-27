@@ -484,11 +484,27 @@ Inherited from the skeleton: OpenTelemetry traces over OTLP, Prometheus metrics 
 - `queue_messages_total{topic,result}`
 - `daily_tick_last_success_timestamp`
 
-**Alerts (Grafana, free)**
+**Alerts to Slack**
 
-- The daily trigger hasn't run for more than 26 hours.
-- A message landed in the DLQ.
-- Push failures above normal.
+Grafana Cloud alert rules notify a Slack channel through Slack's own contact point (free on both sides: Grafana Cloud free tier, Slack free workspace with an incoming webhook). Both people get them on their phones through the Slack app.
+
+Alerts fire on **symptoms**, not on every logged error. One alert per exception becomes noise within a week, and then nobody reads the channel.
+
+| Alert | Condition | Severity |
+|---|---|---|
+| API down | `/health` probe failing for 3 minutes | critical |
+| Error rate | 5xx above 5% of requests for 10 minutes | critical |
+| Daily tick missing | `daily_tick_last_success_timestamp` older than 26 hours | warning |
+| Dead letters | Any message in the DLQ | warning |
+| Push failing | Push failures above 20% for 30 minutes | warning |
+| Pods restarting | A pod restarted more than 3 times in 15 minutes | warning |
+| Free tier close to the limit | Grafana Cloud usage, SQS requests or A1 resources above 80% of the free allowance | warning |
+
+- Each alert links to its Grafana dashboard and includes the `trace_id` when there is one, so the trace is one click away.
+- Grouping and repeat interval are set on the notification policy: one message per alert while it fires, a reminder every 4 hours, and a "resolved" message.
+- No personal data in alert text (no names, phones, addresses).
+- **CI/CD failures** on `main` (failed deploy, failed `rollout status`, a scanner blocking the image) go to the same channel from GitHub Actions, using the Slack webhook stored as a secret. Pull request failures stay on GitHub: they are the author's, not an incident.
+- Alert rules live in the repository (Grafana's Terraform provider or provisioning files), not clicked into the console.
 
 **End-to-end traces.** The trace context travels in the SQS message attributes, and the worker continues the same trace. A payment shows up from the `POST` all the way to the push.
 
@@ -635,6 +651,7 @@ Free-tier limits and terms change. Check them when setting things up.
 | CI/CD mirror (optional) | Azure DevOps Pipelines | The free hosted job for private projects is granted on request, after days; a free self-hosted agent works meanwhile |
 | Code quality | SonarQube Cloud | Free up to 50k lines of code on private repositories, unlimited on public ones |
 | Security scanning | Semgrep CE, Trivy, gitleaks, Dependabot | Free. CodeQL is free only on public repositories. |
+| Alerts | Slack free workspace (incoming webhook) | Free plan keeps 90 days of message history |
 | Backup | Daily `pg_dump` from GitHub Actions, encrypted (`age`), stored outside the database provider | A free database plan is not a backup |
 | APK | `eas build --local` or `npx expo run:android` | Doesn't spend the cloud build quota |
 | ECS Fargate (optional) | AWS trial credits | Not free after the credits: destroy it when done |
