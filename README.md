@@ -1,430 +1,432 @@
 # schoolvan-api
 
-API do app de gestão de van escolar: alunos que a van leva, contratos, mensalidades, pagamentos e quem está em atraso, com notificação push para quem opera a van. Projeto de estudo, feito para rodar de graça.
+API for a school van management app: the students the van carries, their contracts, monthly charges, payments and who is overdue, with push notifications for the people who run the van. A study project, built to run for free.
 
-São dois repositórios:
+There are two repositories:
 
-- **`schoolvan-api`** (este): API em NestJS 12 (ESM, Node 24, OpenTelemetry, pino). Nasceu do [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest).
-- **`schoolvan-app`**: app em **React Native com Expo**, só para **Android**, usado pelas pessoas que operam a van. Ver [App mobile](#app-mobile-react-native).
+- **`schoolvan-api`** (this one): NestJS 12 API (ESM, Node 24, OpenTelemetry, pino). Started from [esqueleto-nest](https://github.com/zGuiMiranda/esqueleto-nest).
+- **`schoolvan-app`**: **React Native app built with Expo**, **Android only**, used by the people who run the van. See [Mobile app](#mobile-app-react-native).
 
-> **Estado atual:** o código ainda é o do esqueleto. Este README é o desenho alvo e a ordem de construção está em [Roadmap](#roadmap).
+> **Current state:** the code is still the skeleton's. This README is the target design; the build order is in [Roadmap](#roadmap).
 
-## Sumário
+The app's interface is in Brazilian Portuguese. Code, API and documentation are in English.
 
-- [Princípios](#princípios)
-- [App mobile (React Native)](#app-mobile-react-native)
-- [Escopo](#escopo)
-- [Glossário](#glossário)
-- [Regras de negócio](#regras-de-negócio)
-- [Modelo de dados](#modelo-de-dados)
-- [Situação da mensalidade](#situação-da-mensalidade)
-- [Usuários, operação e RBAC](#usuários-operação-e-rbac)
-- [Autenticação no app](#autenticação-no-app)
-- [Arquitetura](#arquitetura)
-- [Fila e eventos](#fila-e-eventos)
-- [Jobs agendados](#jobs-agendados)
-- [Notificações push](#notificações-push)
+## Contents
+
+- [Principles](#principles)
+- [Mobile app (React Native)](#mobile-app-react-native)
+- [Scope](#scope)
+- [Glossary](#glossary)
+- [Business rules](#business-rules)
+- [Data model](#data-model)
+- [Charge status](#charge-status)
+- [Users, operation and RBAC](#users-operation-and-rbac)
+- [Authentication in the app](#authentication-in-the-app)
+- [Architecture](#architecture)
+- [Queue and events](#queue-and-events)
+- [Scheduled jobs](#scheduled-jobs)
+- [Push notifications](#push-notifications)
 - [Pix](#pix)
 - [API](#api)
-- [Observabilidade](#observabilidade)
-- [Infraestrutura gratuita](#infraestrutura-gratuita)
-- [Segurança e LGPD](#segurança-e-lgpd)
-- [Testes](#testes)
+- [Observability](#observability)
+- [Free infrastructure](#free-infrastructure)
+- [Security and privacy (LGPD)](#security-and-privacy-lgpd)
+- [Tests](#tests)
 - [Roadmap](#roadmap)
-- [Decisões em aberto](#decisões-em-aberto)
-- [Rodando localmente](#rodando-localmente)
+- [Open decisions](#open-decisions)
+- [Running locally](#running-locally)
 
-## Princípios
+## Principles
 
-1. **Só serviços gratuitos.** Nada que cobre por uso no caminho principal. Onde o gratuito tem limite, o limite está anotado.
-2. **Situação se calcula, não se grava.** "Em atraso" é uma consulta sobre mensalidades e pagamentos, nunca um campo atualizado à mão.
-3. **Dinheiro não some.** Pagamento lançado não se apaga: se estorna, com quem e por quê.
-4. **Idempotência em tudo que repete.** Job que roda duas vezes, mensagem entregue duas vezes e toque duplo no botão produzem o mesmo resultado que uma vez.
-5. **Bem estruturado de propósito.** Fila, outbox e eventos existem também como estudo: o volume não exige, o aprendizado sim.
+1. **Free services only.** Nothing that bills per use sits on the main path. Where a free tier has a limit, the limit is written down.
+2. **Status is computed, not stored.** "Overdue" is a query over charges and payments, never a field someone updates by hand.
+3. **Money never disappears.** A recorded payment is never deleted: it is reversed, with who and why.
+4. **Everything that repeats is idempotent.** A job that runs twice, a message delivered twice and a double tap on a button all end up the same as doing it once.
+5. **Well structured on purpose.** The queue, the outbox and the events are here partly to learn them: the volume doesn't need them, the learning does.
 
-## App mobile (React Native)
+## Mobile app (React Native)
 
-O cliente desta API é um app React Native, só Android, no repositório `schoolvan-app`. Quem usa são os membros da operação (as pessoas que operam a van). Os pais não têm app.
+The client of this API is a React Native app, Android only, in the `schoolvan-app` repository. Its users are the operation's members (the people who run the van). Parents have no app.
 
-| Peça | Escolha | Por quê |
+| Piece | Choice | Why |
 |---|---|---|
-| Base | Expo com **dev build** (não o Expo Go) | Login Google nativo e leitura de notificações do banco exigem código nativo, que o Expo Go não carrega |
-| Plataforma | Só Android | Simplifica build, push e o `NotificationListenerService` da fase 6, que não existe no iOS |
-| Build do APK | `eas build --local` ou `npx expo run:android` | Gratuito, sem gastar a cota de build na nuvem do EAS |
-| Login | `@react-native-google-signin/google-signin` | Login nativo; o ID token vai para `POST /auth/google` (ver [Autenticação no app](#autenticação-no-app)) |
-| Tokens | `expo-secure-store` | Guarda access e refresh no Android Keystore, nunca no AsyncStorage |
-| Dados da API | TanStack Query | Cache, refetch ao voltar para o app, e invalidação depois de lançar pagamento |
-| Client da API | Gerado do OpenAPI desta API (`openapi-typescript` ou `orval`) | O contrato não diverge entre os repositórios: campo renomeado aqui quebra o build lá |
-| Push | `expo-notifications` com Firebase Cloud Messaging | Gratuito; o token do aparelho vai para `POST /devices` |
-| Deep link | Do push para a tela certa (atrasos, pagamento, sugestão) | O toque no resumo diário abre a lista de quem deve |
-| Cobrança por WhatsApp | Link `wa.me` com a mensagem pronta, aberto pelo app | Gratuito e sem API; fica disponível, mas cobrar não é o foco agora |
-| Leitura do Pix recebido (fase 6) | `NotificationListenerService` via módulo nativo (config plugin do Expo) | Lê só a lista fixa de apps de banco e envia só valor, nome do pagador e horário |
-| Offline | Não no MVP | Sincronização offline é um projeto à parte; o app exige conexão |
+| Base | Expo with a **development build** (not Expo Go) | Native Google Sign-In and reading bank notifications need native code, which Expo Go cannot load |
+| Platform | Android only | Simpler build and push, and the phase 6 `NotificationListenerService` does not exist on iOS |
+| APK build | `eas build --local` or `npx expo run:android` | Free, without spending the EAS cloud build quota |
+| Sign-in | `@react-native-google-signin/google-signin` | Native sign-in; the ID token goes to `POST /auth/google` (see [Authentication in the app](#authentication-in-the-app)) |
+| Tokens | `expo-secure-store` | Access and refresh tokens live in the Android Keystore, never in AsyncStorage |
+| Server state | TanStack Query | Caching, refetch when the app comes back to the foreground, invalidation after recording a payment |
+| API client | Generated from this API's OpenAPI document (`openapi-typescript` + `openapi-fetch`) | The contract cannot drift between repositories: a field renamed here breaks the app's build there |
+| Push | `expo-notifications` with Firebase Cloud Messaging | Free; the device token goes to `POST /devices` |
+| Deep links | From a push straight to the right screen (overdue list, payment, suggestion) | Tapping the daily digest opens the list of who owes |
+| WhatsApp reminder | A `wa.me` link with the message filled in, opened by the app | Free and needs no API; available, but charging guardians is not the focus now |
+| Reading incoming Pix (phase 6) | `NotificationListenerService` through a native module (Expo config plugin) | Reads only a fixed list of bank apps and sends only amount, payer name and time |
+| Offline | Not in the MVP | Offline sync is a project of its own; the app needs a connection |
 
-**Telas do MVP**
+**MVP screens**
 
-- Login com Google
-- Painel: a receber no mês, recebido, em atraso, quem deve
-- Alunos (filtro por escola e período) e cadastro de aluno, responsável e escola
-- Contrato do aluno, com valor do primeiro mês e encerramento (só `admin`)
-- Mensalidades do aluno, com situação e pagamentos de cada uma
-- Lançar pagamento e estornar (estorno só `admin`)
-- Membros e convites (só `admin`)
+- Sign in with Google.
+- Dashboard: due this month, received, overdue, who owes.
+- Students (filter by school and period), and forms for student, guardian and school.
+- A student's contract, with the first-month amount and termination (`admin` only).
+- A student's charges, with the status and the payments of each.
+- Record a payment and reverse one (reversal is `admin` only).
+- Members and invitations (`admin` only).
 
-As telas escondem o que o papel do usuário não pode fazer, mas quem decide é a API: o app nunca é a barreira de permissão.
+Screens hide what the user's role cannot do, but the API is what decides: the app is never the permission barrier.
 
-## Escopo
+## Scope
 
-**Dentro (MVP)**
+**In (MVP)**
 
-- Cadastro de responsáveis, escolas, alunos e contratos.
-- Geração mensal das mensalidades, a partir do mês em que o aluno entrou na van.
-- Lançamento manual de pagamento, inclusive parcial, e estorno.
-- Painel: a receber no mês, recebido, em atraso.
-- Push para os membros da operação: resumo diário de vencimentos e atrasos, e aviso de pagamento lançado por outro membro.
-- Duas pessoas usando, com papéis diferentes.
+- Guardians, schools, students and contracts.
+- Monthly charge generation, starting from the month the student joined the van.
+- Recording payments by hand, partial ones included, and reversing them.
+- Dashboard: due this month, received, overdue.
+- Push to the operation's members: a daily digest of upcoming and overdue charges, and a notice when another member records a payment.
+- Two people using it, with different roles.
 
-**Depois do MVP**
+**After the MVP**
 
-- Pix "copia e cola" estático por mensalidade.
-- Sugestão automática de baixa lendo a notificação do app do banco no Android.
-- Baixa automática por webhook de PSP (tem custo por transação, por isso é opcional).
+- Static Pix "copy and paste" code per charge.
+- Payment suggestions read from the bank app's notifications on Android.
+- Automatic settlement through a PSP webhook (charges a fee per transaction, so it is optional).
 
-**Fora**
+**Out**
 
-- Cobrar o responsável pelo sistema (mensagem automática, e-mail, SMS). A ideia agora é gestão, não cobrança.
-- Multa e juros por atraso: atraso gera só lembrança.
-- App para os pais.
+- Charging guardians through the system (automatic messages, email, SMS). The goal now is management, not collection.
+- Late fees and interest: a late payment only produces a reminder.
+- An app for parents.
 - iOS.
-- Modo offline.
+- Offline mode.
 
-## Glossário
+## Glossary
 
-| Termo | Significado |
+| Term | Meaning |
 |---|---|
-| **Operação** | A van (o negócio). Todo dado pertence a uma operação. |
-| **Membro** | Usuário com acesso a uma operação, com um papel (`admin` ou `operador`). |
-| **Responsável** | Quem responde pelo aluno e paga. Um responsável pode ter vários alunos. |
-| **Escola** | Onde o aluno estuda. Cadastro próprio para não duplicar nomes e para agrupar a rota. |
-| **Aluno** | Criança transportada. Tem um responsável, uma escola, série, período e endereço. |
-| **Contrato** | O acordo de transporte de um aluno: tipo de trajeto, mensalidade, dia de vencimento, mês de entrada e de saída. |
-| **Competência** | O mês a que uma mensalidade se refere (`2027-03`). |
-| **Mensalidade** | A cobrança de uma competência de um contrato. No código, `charge`. |
-| **Pagamento** | Valor recebido contra uma mensalidade. Pode ser parcial. |
-| **Estorno** | Anulação de um pagamento lançado por engano. O registro fica. |
+| **Operation** | The van (the business). Every record belongs to one operation. |
+| **Member** | A user with access to an operation, with a role (`admin` or `operator`). |
+| **Guardian** | The person responsible for the student, who pays. One guardian may have several students. |
+| **School** | Where the student studies. Kept as its own record so names don't get duplicated and routes can be grouped. |
+| **Student** | A child the van carries. Has a guardian, a school, a grade, a period and an address. |
+| **Contract** | The transport agreement for one student: trip type, monthly fee, due day, start date and end month. |
+| **Reference month** | The month a charge refers to (`2027-03`). |
+| **Charge** | The monthly fee of one contract for one reference month. |
+| **Payment** | Money received against a charge. May be partial. |
+| **Reversal** | Undoing a payment recorded by mistake. The record stays. |
 
-## Regras de negócio
+## Business rules
 
-**Contrato**
+**Contract**
 
-- **RN-01** O tipo de trajeto é `ida_e_volta`, `so_ida` ou `so_volta`.
-- **RN-02** O período do aluno é `manha`, `tarde`, `noite` ou `integral`.
-- **RN-03** A mensalidade é um valor inteiro em reais (85, 185, 200). A API recusa centavos na entrada. No banco o valor é guardado em centavos (`18500`): o Pix exige o valor com duas casas, e isso evita migração se um dia houver valor quebrado.
-- **RN-04** O dia de vencimento é do contrato, de 1 a 31. Num mês que não tem esse dia, o vencimento cai no último dia do mês (dia 31 vence em 28 ou 29 de fevereiro).
-- **RN-05** Um aluno tem no máximo um contrato ativo.
-- **RN-06** O contrato começa numa data de entrada. A primeira competência é o mês dessa data.
-- **RN-07** O contrato termina com o encerramento, que informa o mês de saída. Nenhuma mensalidade é gerada depois dele.
-- **RN-08** Mudar o valor da mensalidade vale a partir da próxima competência gerada. Mensalidades já geradas não mudam.
+- **BR-01** The trip type is `round_trip`, `to_school` (pick-up only) or `from_school` (drop-off only).
+- **BR-02** The student's period is `morning`, `afternoon`, `evening` or `full_day`.
+- **BR-03** The monthly fee is a whole number of reais (85, 185, 200). The API rejects cents on input. The database stores the amount in cents (`18500`): Pix needs the amount with two decimals, and this avoids a migration if a fractional amount ever appears.
+- **BR-04** The due day belongs to the contract, from 1 to 31. In a month without that day, the charge is due on the month's last day (day 31 falls on February 28 or 29).
+- **BR-05** A student has at most one active contract.
+- **BR-06** A contract starts on a start date. The first reference month is the month of that date.
+- **BR-07** A contract ends when it is terminated, with an end month. No charge is generated after it.
+- **BR-08** Changing the monthly fee applies from the next generated reference month on. Charges already generated don't change.
 
-**Mensalidades**
+**Charges**
 
-- **RN-10** Todo mês é cobrado, de janeiro a dezembro, inclusive as férias de julho e dezembro, da competência de entrada até a de saída.
-- **RN-11** Cada mensalidade copia o valor do contrato no momento em que é gerada.
-- **RN-12** Existe no máximo uma mensalidade por contrato e competência (restrição única no banco).
-- **RN-13** O primeiro mês é proporcional por acordo, não por fórmula: ao criar o contrato, informa-se opcionalmente o valor do primeiro mês. Sem ele, vale a mensalidade cheia.
-- **RN-14** Se a entrada acontece depois do dia de vencimento do mês, a primeira mensalidade vence na data de entrada, e não num dia que já passou.
-- **RN-15** O `admin` pode ajustar o valor de uma mensalidade em aberto (desconto, saída no meio do mês, outro acordo), informando o motivo. O ajuste fica registrado. É o mesmo mecanismo da RN-13, usado depois.
-- **RN-16** Uma mensalidade pode ser cancelada pelo `admin`, com motivo. A cancelada sai de "a receber" e de "em atraso".
+- **BR-10** Every month is charged, January through December, including the July and December school holidays, from the start month to the end month.
+- **BR-11** Each charge copies the contract's fee at the moment it is generated.
+- **BR-12** There is at most one charge per contract and reference month (a unique constraint in the database).
+- **BR-13** The first month is prorated by agreement, not by formula: when creating the contract, the first month's amount may be given. Without it, the full fee applies.
+- **BR-14** If the student starts after the month's due day, the first charge is due on the start date, not on a day already past.
+- **BR-15** An `admin` can adjust the amount of an open charge (discount, leaving mid-month, any other agreement), giving a reason. The adjustment is recorded. It is the same mechanism as BR-13, used later.
+- **BR-16** An `admin` can cancel a charge, giving a reason. A cancelled charge leaves "due" and "overdue".
 
-**Pagamentos**
+**Payments**
 
-- **RN-20** O pagamento é lançado em reais inteiros, com data, forma (`pix`, `dinheiro`, `outro`) e origem (`manual`, `sugestao_android`, `psp`).
-- **RN-21** O pagamento pode ser parcial. A soma dos pagamentos válidos de uma mensalidade não pode passar do valor dela (422).
-- **RN-22** Pagamento não se apaga. O estorno marca quem estornou, quando e por quê, e o valor deixa de contar.
-- **RN-23** O lançamento aceita `Idempotency-Key`: o mesmo toque repetido pelo app (rede lenta, toque duplo) não duplica o pagamento.
+- **BR-20** A payment is recorded in whole reais, with a date, a method (`pix`, `cash`, `other`) and an origin (`manual`, `android_suggestion`, `psp`).
+- **BR-21** A payment may be partial. The sum of a charge's valid payments may not exceed the charge's amount (422).
+- **BR-22** Payments are never deleted. A reversal records who reversed it, when and why, and the amount stops counting.
+- **BR-23** Recording a payment accepts an `Idempotency-Key`: the same tap repeated by the app (slow network, double tap) does not duplicate the payment.
 
-**Lembranças**
+**Reminders**
 
-- **RN-30** Atraso não gera multa nem juros. Gera lembrança no resumo diário.
-- **RN-31** "Vencendo" é mensalidade em aberto com vencimento nos próximos 3 dias (inclui hoje).
+- **BR-30** Late payment carries no fee or interest. It shows up as a reminder in the daily digest.
+- **BR-31** "Due soon" means an open charge due within the next 3 days (today included).
 
-## Modelo de dados
+## Data model
 
-Postgres, com migrations versionadas. Todas as tabelas de negócio têm `operation_id` e todo acesso filtra por ele.
+Postgres, with versioned migrations. Every business table has an `operation_id`, and every query filters by it.
 
 ```
-users            id, email (único), name, picture, google_sub (único), created_at
+users            id, email (unique), name, picture, google_sub (unique), created_at
 operations       id, name, pix_key?, pix_receiver_name?, pix_city?, created_at
-memberships      id, operation_id, user_id, role [admin|operador], created_at
-                 único (operation_id, user_id)
+memberships      id, operation_id, user_id, role [admin|operator], created_at
+                 unique (operation_id, user_id)
 invitations      id, operation_id, email, role, invited_by, expires_at, accepted_at?
-                 único (operation_id, email) entre convites não aceitos
+                 unique (operation_id, email) among invitations not yet accepted
 
 guardians        id, operation_id, name, phone, email?, notes?
 schools          id, operation_id, name, neighborhood?
-                 único (operation_id, nome normalizado)
+                 unique (operation_id, normalized name)
 students         id, operation_id, guardian_id, school_id, name, grade, period,
                  street, number, neighborhood, complement?, created_at
 contracts        id, operation_id, student_id, trip_type, monthly_fee_cents, due_day,
                  start_date, end_month?, ended_at?, end_reason?, created_by, created_at
-                 único parcial (student_id) onde ended_at é nulo
+                 partial unique (student_id) where ended_at is null
 
-charges          id, operation_id, contract_id, reference_month (1º dia do mês),
+charges          id, operation_id, contract_id, reference_month (first day of the month),
                  amount_cents, due_date, cancelled_at?, cancelled_by?, cancel_reason?,
                  created_at
-                 único (contract_id, reference_month)
-                 índice (operation_id, due_date)
+                 unique (contract_id, reference_month)
+                 index (operation_id, due_date)
 charge_adjustments
                  id, charge_id, previous_cents, new_cents, reason, adjusted_by, adjusted_at
 
 payments         id, operation_id, charge_id, amount_cents, paid_on, method, origin,
-                 external_id? (único, para deduplicar Android e PSP),
+                 external_id? (unique, to deduplicate Android and PSP),
                  registered_by, registered_at,
                  reversed_at?, reversed_by?, reversal_reason?
-                 índice (charge_id) onde reversed_at é nulo
+                 index (charge_id) where reversed_at is null
 
-devices          id, user_id, fcm_token (único), last_seen_at, created_at
-refresh_tokens   store do @nestjs/authentication (rotação e detecção de reuso)
-nest_outbox.*    tabelas do @nestjs/outbox (mensagens, dead letters, inbox)
+devices          id, user_id, fcm_token (unique), last_seen_at, created_at
+refresh_tokens   the @nestjs/authentication store (rotation and reuse detection)
+nest_outbox.*    the @nestjs/outbox tables (messages, dead letters, inbox)
 ```
 
-**Por que assim**
+**Why it looks like this**
 
-- `charges.amount_cents` copia o valor do contrato (RN-11). Reajuste no contrato não reescreve o passado.
-- `charge_adjustments` guarda o histórico de ajustes (RN-15): a mensalidade tem o valor atual, a tabela tem como ele chegou lá.
-- Pagamento estornado continua na tabela (RN-22). Toda soma usa só os não estornados.
-- `external_id` único torna a baixa vinda de fora idempotente: a mesma notificação do banco ou o mesmo webhook não cria dois pagamentos.
-- Dados do aluno são o mínimo útil para a rota: nada de CPF, data de nascimento ou foto da criança.
+- `charges.amount_cents` copies the contract's fee (BR-11), so a fee change on the contract does not rewrite the past.
+- `charge_adjustments` keeps the history of adjustments (BR-15): the charge holds the current amount, the table holds how it got there.
+- A reversed payment stays in the table (BR-22). Every sum uses only payments that weren't reversed.
+- A unique `external_id` makes settlements coming from outside idempotent: the same bank notification or the same webhook cannot create two payments.
+- The student's data is the minimum the route needs: no CPF, birth date or photo of the child.
 
-## Situação da mensalidade
+## Charge status
 
-Calculada a cada consulta (view `charge_status` ou consulta única no repositório), com `pago = soma dos pagamentos não estornados` e `hoje` no fuso `America/Sao_Paulo`:
+Computed on every read (a `charge_status` view, or a single query in the repository), with `paid = sum of payments not reversed` and `today` in the `America/Sao_Paulo` time zone:
 
-| Situação | Condição |
+| Status | Condition |
 |---|---|
-| `cancelada` | `cancelled_at` preenchido |
-| `paga` | `pago >= amount_cents` |
-| `atrasada` | `pago < amount_cents` e `hoje > due_date` |
-| `vencendo` | `pago < amount_cents` e `due_date` entre hoje e hoje + 3 dias |
-| `em_aberto` | demais casos com `pago < amount_cents` |
+| `cancelled` | `cancelled_at` is set |
+| `paid` | `paid >= amount_cents` |
+| `overdue` | `paid < amount_cents` and `today > due_date` |
+| `due_soon` | `paid < amount_cents` and `due_date` between today and today + 3 days |
+| `open` | any other case with `paid < amount_cents` |
 
-`parcial` não é uma situação à parte: é `pago > 0` em qualquer situação não paga, exibido como "R$ 100 de R$ 185".
+"Partial" is not a status of its own: it is `paid > 0` in any unpaid status, shown as "R$ 100 de R$ 185".
 
-**Quem está devendo** = responsáveis com ao menos uma mensalidade `atrasada`, com o total em aberto somado por responsável.
+**Who owes** = guardians with at least one `overdue` charge, with the outstanding total summed per guardian.
 
-## Usuários, operação e RBAC
+## Users, operation and RBAC
 
-São duas pessoas na mesma operação. O desenho já trata operação como tenant: outra van poderia usar com os dados isolados, sem retrabalho.
+Two people share one operation. The design already treats the operation as the tenant: another van could use the system with its data isolated, without rework.
 
-**Entrada só por convite.** Login Google sozinho não dá acesso. O `admin` convida um e-mail com um papel. No primeiro login daquele e-mail, o convite vira membro. E-mail sem convite nem vínculo recebe 403. O primeiro `admin` é criado por um comando de seed.
+**Access by invitation only.** Signing in with Google alone grants nothing. An `admin` invites an email address with a role, and that address's first sign-in turns the invitation into a membership. An address with neither an invitation nor a membership gets 403. The first `admin` is created by a seed command.
 
-**Papéis**
+**Roles**
 
-| Ação | admin | operador |
+| Action | admin | operator |
 |---|:-:|:-:|
-| Ver alunos, contratos, mensalidades, pagamentos e painel | sim | sim |
-| Criar e editar responsável, escola e aluno | sim | sim |
-| Criar contrato, mudar mensalidade e vencimento, encerrar contrato | sim | não |
-| Ajustar valor ou cancelar mensalidade | sim | não |
-| Lançar pagamento | sim | sim |
-| Estornar pagamento | sim | não |
-| Convidar, mudar papel e remover membro | sim | não |
-| Configurar chave Pix da operação | sim | não |
+| See students, contracts, charges, payments and the dashboard | yes | yes |
+| Create and edit guardians, schools and students | yes | yes |
+| Create a contract, change its fee or due day, terminate it | yes | no |
+| Adjust or cancel a charge | yes | no |
+| Record a payment | yes | yes |
+| Reverse a payment | yes | no |
+| Invite, change the role of and remove members | yes | no |
+| Set the operation's Pix key | yes | no |
 
-**Como se aplica**
+**How it is enforced**
 
-- `@nestjs/authorization`: uma policy por recurso, `@Can(Policy, 'acao')` em cada rota. O pacote nega rota que não declara permissão, então rota nova nasce fechada.
-- O papel é lido do banco a cada request (pela membership), não do token. Mudar o papel vale na hora.
-- Isolamento por operação: a operação vem da membership do usuário, nunca de um id enviado pelo app. Recurso de outra operação responde 404, não 403, para não confirmar que existe.
-- Teste obrigatório por recurso: usuário da operação A não lê nem altera nada da operação B, e `operador` recebe 403 nas ações de `admin`.
+- `@nestjs/authorization`: one policy per resource, `@Can(Policy, 'action')` on each route. The package denies any route that declares no permission, so a new route starts closed.
+- The role is read from the database on every request (through the membership), not from the token, so a role change takes effect immediately.
+- Tenant isolation: the operation comes from the user's membership, never from an id sent by the app. A resource from another operation answers 404, not 403, so its existence is not confirmed.
+- Required test per resource: a user of operation A can neither read nor change anything of operation B, and an `operator` gets 403 on `admin` actions.
 
-## Autenticação no app
+## Authentication in the app
 
-O esqueleto faz login por redirect e sessão em cookie, que é fluxo de navegador. No app, o login é nativo:
+The skeleton signs in through a browser redirect and a session cookie, which is a browser flow. In the app, sign-in is native:
 
 ```
 app (Android)                                   API
-  | Google Sign-In nativo                         |
+  | native Google Sign-In                         |
   | (@react-native-google-signin)                 |
   |   -> ID token (aud = Web client ID)           |
   |--- POST /auth/google { idToken } ------------>|
-  |                                               | valida no JWKS do Google:
-  |                                               |   assinatura, iss, aud, exp,
+  |                                               | verifies against Google's JWKS:
+  |                                               |   signature, iss, aud, exp,
   |                                               |   email_verified
-  |                                               | acha usuário (google_sub) ou
-  |                                               |   aceita convite pendente do e-mail
+  |                                               | finds the user (google_sub) or
+  |                                               |   accepts a pending invitation
   |<-- { accessToken (15 min), refreshToken } ----| TokenService.issue()
   |                                               |
-  | guarda no expo-secure-store (Android Keystore)|
+  | stores them in expo-secure-store              |
   |--- Authorization: Bearer <access> ----------->| JwtBearerProvider
-  |--- POST /auth/token/refresh ----------------->| refresh rotativo: reuso de um
-  |                                               |   token já gasto revoga a família
-  |--- POST /auth/token/revoke ------------------>| logout
+  |--- POST /auth/token/refresh ----------------->| rotating refresh: reusing a spent
+  |                                               |   token revokes its whole family
+  |--- POST /auth/token/revoke ------------------>| sign-out
 ```
 
-- Peças do `@nestjs/authentication`: `JwksClient` e `JwtVerifier` para o ID token do Google; `TokenService` e `JwtBearerProvider` para os tokens da API; um `RefreshTokenStore` em Postgres (o em memória não serve em produção).
-- O ID token é emitido para o **Web client ID** do projeto Google (é o `aud` que a API confere), mesmo o login acontecendo no app Android. O Android client ID existe só para o Google reconhecer o app (pacote + SHA-1).
-- Sai do esqueleto: rotas de OIDC por redirect, sessão em cookie, CSRF por origem (sem cookie, sem CSRF) e o repositório de usuário em memória.
+- Pieces from `@nestjs/authentication`: `JwksClient` and `JwtVerifier` for Google's ID token; `TokenService` and `JwtBearerProvider` for the API's own tokens; a `RefreshTokenStore` in Postgres (the in-memory one is not allowed in production).
+- The ID token is issued for the Google project's **Web client ID** (the `aud` the API checks), even though sign-in happens in the Android app. The Android client ID only lets Google recognize the app (package name + SHA-1).
+- Removed from the skeleton: the OIDC redirect routes, the session cookie, origin-based CSRF protection (no cookie, no CSRF) and the in-memory user repository.
 
-## Arquitetura
+## Architecture
 
-Hexagonal por módulo, como no esqueleto: `domain/` (modelo, regras e ports) · `application/` (casos de uso) · `infrastructure/` (Drizzle, SQS, FCM) · `presentation/` (controllers, DTOs, policies).
+Hexagonal per module, as in the skeleton: `domain/` (model, rules and ports) · `application/` (use cases) · `infrastructure/` (Drizzle, SQS, FCM) · `presentation/` (controllers, DTOs, policies).
 
-**Módulos**
+**Modules**
 
-| Módulo | Responsabilidade |
+| Module | Responsibility |
 |---|---|
-| `auth` | Login Google, tokens, convites |
-| `operations` | Operação, membros, papéis, configuração Pix |
-| `registry` | Responsáveis, escolas, alunos |
-| `contracts` | Contratos, encerramento, reajuste |
-| `billing` | Geração de mensalidades, ajustes, cancelamento, situação, painel |
-| `payments` | Lançamento, estorno, sugestões de baixa |
-| `notifications` | Dispositivos, resumo diário, push via FCM |
-| `messaging` | Outbox, publicação e consumo de fila |
-| `health` | Liveness e readiness |
+| `auth` | Google sign-in, tokens, invitations |
+| `operations` | Operation, members, roles, Pix settings |
+| `registry` | Guardians, schools, students |
+| `contracts` | Contracts, termination, fee changes |
+| `billing` | Charge generation, adjustments, cancellation, status, dashboard |
+| `payments` | Recording, reversal, payment suggestions |
+| `notifications` | Devices, daily digest, push through FCM |
+| `messaging` | Outbox, publishing to and consuming from the queue |
+| `health` | Liveness and readiness |
 
 **Stack**
 
-| Peça | Escolha | Observação |
+| Piece | Choice | Note |
 |---|---|---|
-| Banco | Postgres | |
-| Acesso a dados | Drizzle + `drizzle-kit` para migrations | `@nestjs/drizzle` é first-party mas está em 0.0.x; se atrapalhar, usar o Drizzle direto num provider |
-| Validação | Zod com `StandardSchemaValidationPipe` do Nest 12 | O mesmo schema gera o OpenAPI |
-| Autorização | `@nestjs/authorization` (0.1.x) | |
-| Outbox | `@nestjs/outbox` com `PostgresOutboxStore` via `fromDrizzle` (0.1.x) | |
-| Idempotência HTTP | `@nestjs/idempotency` (0.0.x) | No lançamento de pagamento |
-| Fila | AWS SQS, ElasticMQ no local | Via `@aws-sdk/client-sqs` atrás de um port |
-| Push | Firebase Cloud Messaging via `firebase-admin` | |
+| Database | Postgres | |
+| Data access | Drizzle + `drizzle-kit` for migrations | `@nestjs/drizzle` is first-party but at 0.0.x; if it gets in the way, use Drizzle directly in a provider |
+| Validation | Zod with Nest 12's `StandardSchemaValidationPipe` | The same schema feeds the OpenAPI document |
+| Authorization | `@nestjs/authorization` (0.1.x) | |
+| Outbox | `@nestjs/outbox` with `PostgresOutboxStore` through `fromDrizzle` (0.1.x) | |
+| HTTP idempotency | `@nestjs/idempotency` (0.0.x) | On payment recording |
+| Queue | AWS SQS, ElasticMQ locally | Through `@aws-sdk/client-sqs`, behind a port |
+| Push | Firebase Cloud Messaging through `firebase-admin` | |
 
-Os pacotes first-party do Nest 12 em 0.x são novos: cada um entra atrás de um port do domínio, para poder ser trocado sem mexer nas regras.
+The Nest 12 first-party packages at 0.x are new: each one sits behind a domain port, so it can be replaced without touching the rules.
 
-## Fila e eventos
+## Queue and events
 
-O volume não exige fila. Ela está aqui como estudo e pelo único lugar onde é o padrão certo: receber algo de fora (webhook de Pix, sugestão do Android), responder rápido e processar depois, com retry.
+The volume doesn't need a queue. It is here to learn it, and for the one place where it is the right pattern: receiving something from outside (a Pix webhook, a suggestion from Android), answering fast and processing later, with retries.
 
-**Por que outbox.** "Gravar o pagamento e publicar o evento" são duas escritas em sistemas diferentes. Se o processo cair entre as duas, o evento some ou sai sem o pagamento existir. Com o outbox, o evento é gravado na mesma transação do pagamento, e um relay publica depois do commit, com retry e dead-letter.
+**Why an outbox.** "Save the payment and publish the event" are two writes to different systems. If the process dies between them, the event is lost, or it goes out without the payment existing. With the outbox, the event is written in the same transaction as the payment, and a relay publishes it after the commit, with retries and a dead-letter table.
 
 ```
-caso de uso ── transação Postgres ─┬─ INSERT payments
-                                   └─ outbox.add(tx, payment.registered)
-                                        │
-                         relay (após o commit, com retry)
-                                        │
-                                        v
-                                   SQS standard ── DLQ (após 5 tentativas)
-                                        │
-                                   worker (long polling 20 s)
-                                        │
-                       handler idempotente (inbox do outbox deduplica)
-                                        │
-                                        v
-                                  FCM (push)
+use case ── Postgres transaction ─┬─ INSERT payments
+                                  └─ outbox.add(tx, payment.registered)
+                                       │
+                        relay (after commit, with retries)
+                                       │
+                                       v
+                                  SQS standard ── DLQ (after 5 attempts)
+                                       │
+                                  worker (20 s long polling)
+                                       │
+                      idempotent handler (the outbox inbox deduplicates)
+                                       │
+                                       v
+                                 FCM (push)
 ```
 
-**Mensagens**
+**Messages**
 
-| Tópico | Quem publica | Quem consome |
+| Topic | Published by | Consumed by |
 |---|---|---|
-| `charges.generate-due` | gatilho diário | gera as mensalidades que faltam (ver [Jobs](#jobs-agendados)) |
-| `notifications.daily-digest` | gatilho diário | monta e envia o resumo para cada membro |
-| `payment.registered` | lançamento de pagamento | push para os outros membros da operação |
-| `payment.suggested` | sugestão vinda do Android | casa com mensalidade e pede confirmação por push |
-| `pix.received` | webhook de PSP (fase opcional) | baixa automática |
+| `charges.generate-due` | daily trigger | generates the missing charges (see [Scheduled jobs](#scheduled-jobs)) |
+| `notifications.daily-digest` | daily trigger | builds and sends the digest to each member |
+| `payment.registered` | recording a payment | push to the operation's other members |
+| `payment.suggested` | suggestion from Android | matches a charge and asks for confirmation by push |
+| `pix.received` | PSP webhook (optional phase) | automatic settlement |
 
-**Port.** O domínio conhece só `MessagePublisher`/`MessageConsumer`. Adaptadores: SQS em produção, ElasticMQ (compatível com SQS) no `docker-compose`, e em memória nos testes.
+**Port.** The domain only knows `MessagePublisher` and `MessageConsumer`. Adapters: SQS in production, ElasticMQ (SQS-compatible) in `docker-compose`, and in memory for tests.
 
-**Worker.** O mesmo código da API, com outro ponto de entrada (`dist/worker.js`), que só consome a fila. Em host pequeno pode rodar no mesmo processo da API, ligado por variável de ambiente.
+**Worker.** The same code as the API with another entry point (`dist/worker.js`) that only consumes the queue. On a small host it can run inside the API process, switched on by an environment variable.
 
-## Jobs agendados
+## Scheduled jobs
 
-Hospedagem gratuita costuma "dormir" sem tráfego, e aí um `@Cron` dentro do app não roda. Por isso o relógio fica fora:
+Free hosting tends to sleep without traffic, and then a `@Cron` inside the app doesn't run. So the clock lives outside:
 
-- Um agendador externo gratuito (GitHub Actions agendado ou cron-job.org) chama `POST /internal/daily-tick` todo dia às 7h de Brasília, com um segredo no header.
-- A rota só enfileira `charges.generate-due` e `notifications.daily-digest` e responde 202.
+- A free external scheduler (a scheduled GitHub Actions workflow or cron-job.org) calls `POST /internal/daily-tick` every day at 7:00 Brasília time, with a secret in a header.
+- The route only enqueues `charges.generate-due` and `notifications.daily-digest` and answers 202.
 
-**Geração de mensalidades, à prova de falha**
+**Failure-proof charge generation**
 
-- Para cada contrato ativo, gera **todas** as competências que faltam da entrada até o mês atual, não só o mês corrente. Se o gatilho falhar uma semana, o próximo corrige sozinho.
-- Cada mensalidade entra com `INSERT ... ON CONFLICT (contract_id, reference_month) DO NOTHING`. Rodar duas vezes, ou em duas instâncias ao mesmo tempo, dá o mesmo resultado. A restrição única do banco resolve a concorrência, sem lock e sem flag de "já rodou".
-- O app também chama a geração ao abrir o painel, pelo mesmo caminho idempotente. O dado fica certo mesmo sem o gatilho.
+- For each active contract, it generates **every** missing reference month from the start month up to the current one, not only the current month. If the trigger fails for a week, the next run catches up on its own.
+- Each charge is inserted with `INSERT ... ON CONFLICT (contract_id, reference_month) DO NOTHING`. Running it twice, or on two instances at once, gives the same result. The database's unique constraint handles concurrency, with no lock and no "already ran" flag.
+- The app also triggers generation when it opens the dashboard, through the same idempotent path, so the data is right even without the trigger.
 
-## Notificações push
+## Push notifications
 
-Quem recebe: os aparelhos dos membros da operação. Os pais não recebem nada.
+Recipients: the devices of the operation's members. Parents receive nothing.
 
-| Push | Quando | Para quem | Agrupamento |
+| Push | When | To whom | Grouping |
 |---|---|---|---|
-| Resumo diário | Uma vez por dia, às 8h | Todos os membros | Um único push: "2 vencem até sexta, 4 em atraso (R$ 740)". Não envia se não houver nada. |
-| Pagamento lançado | Na hora | Os **outros** membros (quem lançou não recebe) | Mesma `tag` Android por tipo: um push novo substitui o anterior na bandeja em vez de empilhar |
-| Possível pagamento | Na hora, ao chegar sugestão do Android ou PSP | Todos os membros | Um por pagamento, com ação "confirmar" |
+| Daily digest | Once a day, at 8:00 | Every member | A single push: "2 due by Friday, 4 overdue (R$ 740)". Not sent when there is nothing to report. |
+| Payment recorded | Immediately | The **other** members (whoever recorded it gets nothing) | Same Android `tag` per type: a new push replaces the previous one in the tray instead of stacking |
+| Possible payment | Immediately, when a suggestion arrives from Android or a PSP | Every member | One per payment, with a "confirm" action |
 
-**Regras**
+**Rules**
 
-- O resumo não grava "já avisei": é recalculado da situação das mensalidades. Pagou, some do resumo seguinte.
-- O toque abre a tela certa (deep link para atrasos ou para o pagamento).
-- Token FCM que volta inválido no envio é apagado de `devices`, para a lista não crescer com aparelhos mortos.
-- O app registra o token no login e quando o FCM o renova (`POST /devices`).
+- The digest stores no "already notified" flag: it is recomputed from the charges' status. Once paid, a charge disappears from the next digest.
+- Tapping a push opens the right screen (deep link to the overdue list or to the payment).
+- An FCM token that comes back invalid on send is deleted from `devices`, so the list doesn't fill with dead devices.
+- The app registers its token on sign-in and whenever FCM rotates it (`POST /devices`).
 
 ## Pix
 
-**Fase 1: copia e cola estático (grátis).** Com a chave Pix da operação, o valor em aberto e o nome e cidade do recebedor, a API monta o BR Code (padrão EMV do Banco Central) da mensalidade. O app mostra o QR e o "copia e cola" para compartilhar. O dinheiro cai na conta de sempre e a baixa é manual. Ninguém avisa o sistema que o Pix caiu.
+**Phase 1: static copy-and-paste code (free).** With the operation's Pix key, the outstanding amount and the receiver's name and city, the API builds the charge's BR Code (the Central Bank's EMV standard). The app shows the QR code and the copy-and-paste text to share. The money lands in the usual account and settlement is manual: nothing tells the system the Pix arrived.
 
-**Fase 2: sugestão pela notificação do banco (grátis, só Android).** Um `NotificationListenerService` no app lê as notificações de **uma lista fixa** de apps de banco ("Pix recebido de MARIA SILVA R$ 185,00").
+**Phase 2: suggestions from the bank notification (free, Android only).** A `NotificationListenerService` in the app reads notifications from **a fixed list** of bank apps ("Pix recebido de MARIA SILVA R$ 185,00").
 
-- O app extrai só valor, nome do pagador e horário. O texto completo nunca sai do aparelho.
-- Manda isso para `POST /payments/suggestions` com um `external_id` (hash da notificação), o que deduplica a mesma notificação.
-- A API casa a sugestão com a mensalidade em aberto, pelo nome normalizado do responsável e pelo valor igual ao saldo.
-- A sugestão gera um push "possível pagamento: confirmar?". **Nunca dá baixa sozinha.** O texto da notificação muda quando o banco quer, e irmãos com o mesmo valor ficam ambíguos.
+- The app extracts only the amount, the payer's name and the time. The full text never leaves the device.
+- It sends that to `POST /payments/suggestions` with an `external_id` (a hash of the notification), which deduplicates the same notification.
+- The API matches the suggestion to an open charge by the guardian's normalized name and an amount equal to the outstanding balance.
+- The suggestion produces a "possible payment: confirm?" push. **It never settles anything on its own.** Banks change the notification text whenever they like, and siblings with the same fee are ambiguous.
 
-**Fase opcional: PSP com webhook (pago).** Cobrança Pix dinâmica com `txid` = id da mensalidade. O PSP chama `POST /webhooks/pix/{psp}`, a API confere a assinatura, enfileira e responde 200, e o worker dá baixa pelo `txid`. Efí, Asaas e Mercado Pago oferecem isso, mas cobram por Pix recebido (alguns com cota gratuita mensal). Conferir antes de escolher.
+**Optional phase: PSP with a webhook (paid).** A dynamic Pix charge with `txid` = the charge id. The PSP calls `POST /webhooks/pix/:psp`; the API checks the signature, enqueues the message and answers 200; the worker settles the charge by `txid`. Efí, Asaas and Mercado Pago offer this, but they charge per Pix received (some with a monthly free quota). Check before choosing.
 
-As três fases entram pelo mesmo caso de uso de "pagamento recebido". Trocar a origem não mexe nas regras.
+All three phases go through the same "payment received" use case. Changing where the payment comes from doesn't touch the rules.
 
 ## API
 
-Prefixo `/api/v1`, exceto `health` e as rotas internas. Toda rota exige token, exceto as marcadas como públicas. Parâmetro dinâmico sempre no fim do caminho.
+Prefix `/api/v1`, except `health` and the internal routes. Every route needs a token unless marked public. Dynamic parameters always go at the end of the path.
 
-| Método e rota | Papel | Descrição |
+| Method and route | Role | Description |
 |---|---|---|
-| `POST /auth/google` | pública | Troca o ID token do Google por tokens da API |
-| `POST /auth/token/refresh` | pública | Novo par de tokens |
-| `POST /auth/token/revoke` | pública | Logout |
-| `GET /me` | membro | Usuário, operação e papel |
-| `GET /operation/members` | membro | Membros |
-| `POST /operation/invitations` | admin | Convida um e-mail com papel |
-| `PATCH /operation/members/role/:id` | admin | Muda o papel |
-| `DELETE /operation/members/:id` | admin | Remove membro |
-| `PUT /operation/pix` | admin | Chave Pix, nome e cidade do recebedor |
-| `GET, POST /guardians` · `GET, PATCH /guardians/:id` | membro | Responsáveis |
-| `GET, POST /schools` · `PATCH /schools/:id` | membro | Escolas |
-| `GET, POST /students` · `GET, PATCH /students/:id` | membro | Alunos (filtro por escola e período) |
-| `POST /contracts` | admin | Cria contrato (valor opcional do primeiro mês) |
-| `PATCH /contracts/:id` | admin | Muda mensalidade ou vencimento (vale para as próximas) |
-| `POST /contracts/termination/:id` | admin | Encerra no mês de saída |
-| `GET /charges` | membro | Filtros: situação, competência, responsável, escola |
-| `PATCH /charges/amount/:id` | admin | Ajusta o valor com motivo |
-| `POST /charges/cancellation/:id` | admin | Cancela com motivo |
-| `POST /charges/generation` | membro | Gera as competências que faltam (idempotente) |
-| `GET /charges/pix/:id` | membro | BR Code e QR da mensalidade (fase 1) |
-| `POST /payments` | membro | Lança pagamento (`Idempotency-Key`) |
-| `POST /payments/reversal/:id` | admin | Estorna com motivo |
-| `GET /payments` | membro | Histórico com filtros |
-| `POST /payments/suggestions` | membro | Sugestão vinda do Android (fase 2) |
-| `POST /payments/suggestions/confirmation/:id` | membro | Confirma a sugestão como pagamento |
-| `GET /dashboard` | membro | A receber no mês, recebido, em atraso, quem deve |
-| `POST /devices` · `DELETE /devices` | membro | Registra ou remove token FCM |
-| `POST /internal/daily-tick` | segredo | Gatilho do agendador externo |
-| `POST /webhooks/pix/:psp` | assinatura | Webhook de PSP (fase opcional) |
-| `GET /health` · `GET /health/readiness` | pública | Liveness e prontidão (banco e fila) |
+| `POST /auth/google` | public | Exchanges a Google ID token for the API's tokens |
+| `POST /auth/token/refresh` | public | New token pair |
+| `POST /auth/token/revoke` | public | Sign-out |
+| `GET /me` | member | User, operation and role |
+| `GET /operation/members` | member | Members |
+| `POST /operation/invitations` | admin | Invites an email address with a role |
+| `PATCH /operation/members/role/:id` | admin | Changes a member's role |
+| `DELETE /operation/members/:id` | admin | Removes a member |
+| `PUT /operation/pix` | admin | Pix key, receiver name and city |
+| `GET, POST /guardians` · `GET, PATCH /guardians/:id` | member | Guardians |
+| `GET, POST /schools` · `PATCH /schools/:id` | member | Schools |
+| `GET, POST /students` · `GET, PATCH /students/:id` | member | Students (filter by school and period) |
+| `POST /contracts` | admin | Creates a contract (optional first-month amount) |
+| `PATCH /contracts/:id` | admin | Changes the fee or due day (applies to the next charges) |
+| `POST /contracts/termination/:id` | admin | Terminates it at the end month |
+| `GET /charges` | member | Filters: status, reference month, guardian, school |
+| `PATCH /charges/amount/:id` | admin | Adjusts the amount, with a reason |
+| `POST /charges/cancellation/:id` | admin | Cancels, with a reason |
+| `POST /charges/generation` | member | Generates the missing reference months (idempotent) |
+| `GET /charges/pix/:id` | member | The charge's BR Code and QR code (phase 1) |
+| `POST /payments` | member | Records a payment (`Idempotency-Key`) |
+| `POST /payments/reversal/:id` | admin | Reverses, with a reason |
+| `GET /payments` | member | History with filters |
+| `POST /payments/suggestions` | member | Suggestion from Android (phase 2) |
+| `POST /payments/suggestions/confirmation/:id` | member | Confirms a suggestion as a payment |
+| `GET /dashboard` | member | Due this month, received, overdue, who owes |
+| `POST /devices` · `DELETE /devices` | member | Registers or removes an FCM token |
+| `POST /internal/daily-tick` | secret | Trigger for the external scheduler |
+| `POST /webhooks/pix/:psp` | signature | PSP webhook (optional phase) |
+| `GET /health` · `GET /health/readiness` | public | Liveness and readiness (database and queue) |
 
-O OpenAPI gerado pelo Nest é o contrato com o app: o repositório mobile gera o client TypeScript a partir dele (`openapi-typescript` ou `orval`). Renomear um campo aqui quebra o build de lá, em vez de virar `undefined` em produção.
+The OpenAPI document generated by Nest is the contract with the app: the mobile repository generates its TypeScript client from it. Renaming a field here breaks the build there, instead of becoming `undefined` in production.
 
-## Observabilidade
+## Observability
 
-Herdada do esqueleto: traces OpenTelemetry por OTLP, métricas Prometheus na porta 9464, e logs pino em JSON com `trace_id`. Destino gratuito: **Grafana Cloud free**, que recebe OTLP direto (traces, métricas e logs) dentro das cotas do plano.
+Inherited from the skeleton: OpenTelemetry traces over OTLP, Prometheus metrics on port 9464, and pino JSON logs with `trace_id`. Free destination: **Grafana Cloud free tier**, which takes OTLP directly (traces, metrics and logs) within the plan's quotas.
 
-**Métricas de negócio**
+**Business metrics**
 
 - `charges_generated_total`
 - `payments_registered_total{origin}`
@@ -433,127 +435,127 @@ Herdada do esqueleto: traces OpenTelemetry por OTLP, métricas Prometheus na por
 - `queue_messages_total{topic,result}`
 - `daily_tick_last_success_timestamp`
 
-**Alertas (Grafana, grátis)**
+**Alerts (Grafana, free)**
 
-- O gatilho diário não rodou há mais de 26 horas.
-- Mensagem na DLQ.
-- Taxa de falha de push acima do normal.
+- The daily trigger hasn't run for more than 26 hours.
+- A message landed in the DLQ.
+- Push failures above normal.
 
-**Trace ponta a ponta.** O contexto do trace vai nos atributos da mensagem SQS, e o worker continua o mesmo trace. Um pagamento aparece do `POST` até o push.
+**End-to-end traces.** The trace context travels in the SQS message attributes, and the worker continues the same trace. A payment shows up from the `POST` all the way to the push.
 
-**Logs sem dados pessoais.** Nome, telefone e endereço de aluno ou responsável não vão para log. Usa-se o id.
+**Logs without personal data.** Names, phone numbers and addresses of students and guardians never go to the logs. Ids do.
 
-## Infraestrutura gratuita
+## Free infrastructure
 
-Limites e regras de plano gratuito mudam. Conferir na hora de configurar.
+Free-tier limits and terms change. Check them when setting things up.
 
-| Peça | Opção | Atenção |
+| Piece | Option | Watch out for |
 |---|---|---|
-| Postgres | Neon free ou Supabase free | Supabase pausa o projeto depois de dias sem uso |
-| API e worker | Oracle Cloud Always Free (VM) | Não dorme, o que é bom para o consumidor da fila. Dá mais trabalho de configurar. |
-| API (alternativa) | Render ou Koyeb free | Dorme sem tráfego e a primeira request demora. O consumidor da fila para enquanto dorme. |
-| Fila | AWS SQS | 1 milhão de requisições/mês no free tier permanente. Long polling de 20 s gasta cerca de 130 mil/mês por consumidor. A conta AWS pede cartão: criar alarme de billing em US$ 1. |
-| Fila local | ElasticMQ no `docker-compose` | Compatível com a API do SQS |
-| Push | Firebase Cloud Messaging | Gratuito |
-| Login | Google Identity | Gratuito |
-| Observabilidade | Grafana Cloud free | Cotas de série, log e trace por mês |
-| Agendador | GitHub Actions `schedule` ou cron-job.org | Actions pode atrasar alguns minutos, o que não importa aqui |
-| Backup | GitHub Actions com `pg_dump` diário, criptografado (`age`), guardado fora do banco | Plano free de banco não é backup |
-| APK | `eas build --local` ou `npx expo run:android` | Não gasta a cota de build na nuvem |
+| Postgres | Neon free or Supabase free | Supabase pauses the project after days without use |
+| API and worker | Oracle Cloud Always Free (VM) | Never sleeps, which suits the queue consumer. More work to set up. |
+| API (alternative) | Render or Koyeb free | Sleeps without traffic and the first request is slow. The queue consumer stops while it sleeps. |
+| Queue | AWS SQS | 1 million requests a month in the permanent free tier. 20 s long polling spends about 130 thousand a month per consumer. The AWS account needs a card: set a US$ 1 billing alarm. |
+| Local queue | ElasticMQ in `docker-compose` | Speaks the SQS API |
+| Push | Firebase Cloud Messaging | Free |
+| Sign-in | Google Identity | Free |
+| Observability | Grafana Cloud free | Monthly quotas for series, logs and traces |
+| Scheduler | GitHub Actions `schedule` or cron-job.org | Actions may run a few minutes late, which doesn't matter here |
+| Backup | Daily `pg_dump` from GitHub Actions, encrypted (`age`), stored outside the database provider | A free database plan is not a backup |
+| APK | `eas build --local` or `npx expo run:android` | Doesn't spend the cloud build quota |
 
-## Segurança e LGPD
+## Security and privacy (LGPD)
 
-- **Dados de menores.** Nome, escola, período e endereço de uma criança juntos dizem onde ela está a cada hora. Só membros da operação veem, e não existe rota pública com esses dados.
-- **Mínimo necessário.** Nada de CPF, data de nascimento ou foto do aluno. Do responsável, só nome e telefone, e opcionalmente e-mail.
-- **Isolamento.** Toda consulta filtra pela operação do usuário, com teste A×B por recurso.
-- **Tokens no aparelho.** No `expo-secure-store`, nunca no AsyncStorage.
-- **Entrada.** Só por convite. Login Google sem convite recebe 403.
-- **Rotas internas.** `/internal/*` exige segredo no header. Webhook confere a assinatura do PSP.
-- **Logs.** Sem dados pessoais, sem token, sem query string (herdado do esqueleto).
-- **Aluno que sai.** O contrato encerrado mantém o histórico financeiro. Os dados de endereço do aluno podem ser apagados (anonimizados) depois de um prazo a definir, sem perder mensalidades e pagamentos.
-- **Backup** criptografado e fora do provedor do banco.
+- **Children's data.** A child's name, school, period and address together say where the child is at each hour. Only the operation's members see them, and no public route exposes them.
+- **Data minimization.** No CPF, birth date or photo of the student. From the guardian, only name and phone, and optionally email.
+- **Isolation.** Every query filters by the user's operation, with an A×B test per resource.
+- **Tokens on the device.** In `expo-secure-store`, never in AsyncStorage.
+- **Access.** By invitation only. A Google sign-in without an invitation gets 403.
+- **Internal routes.** `/internal/*` requires a secret header. Webhooks check the PSP's signature.
+- **Logs.** No personal data, no tokens, no query strings (inherited from the skeleton).
+- **Students who leave.** A terminated contract keeps its financial history. The student's address can be erased (anonymized) after a period still to be defined, without losing charges and payments.
+- **Backups.** Encrypted and kept outside the database provider.
 
-## Testes
+## Tests
 
-Vitest, cobertura mínima de 80% nas quatro métricas (herdado). Casos que precisam existir:
+Vitest, with a coverage floor of 80% on all four metrics (inherited). Cases that must exist:
 
-**Regras**
+**Rules**
 
-- Vencimento no dia 31 em fevereiro, abril e em ano bissexto.
-- Primeiro mês com valor acordado e sem valor (cheio).
-- Entrada depois do dia de vencimento (RN-14).
-- Reajuste não altera mensalidades já geradas.
-- Encerramento para a geração.
+- Due day 31 in February, in April and in a leap year.
+- First month with an agreed amount and without one (full fee).
+- Start date after the due day (BR-14).
+- A fee change doesn't alter charges already generated.
+- Termination stops generation.
 
-**Geração**
+**Generation**
 
-- Rodar duas vezes não duplica.
-- Duas execuções concorrentes geram uma mensalidade por competência.
-- Gatilho parado por um mês: o próximo gera o que faltou.
+- Running twice does not duplicate.
+- Two concurrent runs produce one charge per reference month.
+- A trigger stopped for a month: the next run generates what was missed.
 
-**Situação**
+**Status**
 
-- Paga, parcial, vencendo, atrasada, cancelada e estornada, com o fuso de São Paulo virando o dia.
+- Paid, partial, due soon, overdue, cancelled and reversed, with the São Paulo time zone rolling the day over.
 
-**Pagamento**
+**Payments**
 
-- Acima do saldo recebe 422.
-- `Idempotency-Key` repetida não duplica.
-- Estorno devolve a mensalidade para em aberto.
+- A payment above the balance gets 422.
+- A repeated `Idempotency-Key` does not duplicate.
+- A reversal puts the charge back to open.
 
-**Autorização**
+**Authorization**
 
-- Matriz de papéis completa.
-- Operação A não acessa B.
-- E-mail sem convite recebe 403.
+- The full role matrix.
+- Operation A cannot reach operation B.
+- An email without an invitation gets 403.
 
-**Mensageria**
+**Messaging**
 
-- Pagamento e evento na mesma transação: falhou um, não grava nenhum.
-- Mensagem entregue duas vezes gera um push.
+- Payment and event in the same transaction: if one fails, neither is saved.
+- A message delivered twice produces one push.
 
 **Auth**
 
-- Fluxo `POST /auth/google` contra um Google falso (o esqueleto já tem um em `test/support/fake-google.ts`).
-- Refresh reusado revoga a família.
+- The `POST /auth/google` flow against a fake Google (the skeleton already has one in `test/support/fake-google.ts`).
+- A reused refresh token revokes its family.
 
 ## Roadmap
 
-| Fase | Entrega |
+| Phase | Delivers |
 |---|---|
-| **0. Base** | Postgres + Drizzle + migrations. Auth mobile (`POST /auth/google`, bearer e refresh com store em Postgres). Operação, membros, convites, papéis. Remove sessão em cookie e stores em memória. Seed do primeiro admin. |
-| **1. Cadastro** | Responsáveis, escolas, alunos, contratos (com primeiro mês acordado e encerramento). |
-| **2. Mensalidades** | Geração idempotente com recuperação de meses perdidos, situação calculada, ajuste e cancelamento, painel. |
-| **3. Pagamentos** | Lançamento manual com `Idempotency-Key`, estorno, histórico. |
-| **4. Eventos e push** | Outbox, SQS (ElasticMQ local), worker, FCM, gatilho diário externo, resumo diário, push de pagamento para os outros membros. |
-| **5. Pix estático** | BR Code e QR por mensalidade. |
-| **6. Sugestão Android** | `POST /payments/suggestions`, casamento com mensalidade, confirmação por push. |
-| **7. PSP (opcional, pago)** | Webhook com assinatura, baixa automática por `txid`. |
+| **0. Base** | Postgres + Drizzle + migrations. Mobile auth (`POST /auth/google`, bearer and refresh with a Postgres store). Operation, members, invitations, roles. Removes the cookie session and the in-memory stores. Seed for the first admin. |
+| **1. Registry** | Guardians, schools, students, contracts (with an agreed first month and termination). |
+| **2. Charges** | Idempotent generation that catches up on missed months, computed status, adjustment and cancellation, dashboard. |
+| **3. Payments** | Manual recording with `Idempotency-Key`, reversal, history. |
+| **4. Events and push** | Outbox, SQS (ElasticMQ locally), worker, FCM, external daily trigger, daily digest, payment push to the other members. |
+| **5. Static Pix** | BR Code and QR code per charge. |
+| **6. Android suggestions** | `POST /payments/suggestions`, matching to a charge, confirmation by push. |
+| **7. PSP (optional, paid)** | Signed webhook, automatic settlement by `txid`. |
 
-O app acompanha as mesmas fases no repositório mobile.
+The app follows the same phases in its own repository.
 
-## Decisões em aberto
+## Open decisions
 
-- **Hospedagem:** VM que não dorme (Oracle) ou serviço que dorme (Render/Koyeb) com o consumidor rodando só quando acorda.
-- **Janela de "vencendo":** 3 dias está assumido.
-- **Horário do resumo:** 8h está assumido.
-- **Saída no meio do mês:** está coberta pelo ajuste de valor (RN-15). Confirmar se basta.
-- **Prazo para anonimizar** o endereço de aluno que saiu.
-- **PSP**, se a fase 7 acontecer.
-- **Pacotes 0.x do Nest** (`drizzle`, `outbox`, `authorization`, `idempotency`): manter ou trocar por implementação própria atrás do mesmo port, se algum travar.
+- **Hosting:** a VM that never sleeps (Oracle), or a service that sleeps (Render/Koyeb) with the consumer running only while awake.
+- **"Due soon" window:** 3 days is assumed.
+- **Digest time:** 8:00 is assumed.
+- **Leaving mid-month:** covered by the amount adjustment (BR-15). Confirm it is enough.
+- **When to anonymize** the address of a student who left.
+- **PSP**, if phase 7 happens.
+- **Nest 0.x packages** (`drizzle`, `outbox`, `authorization`, `idempotency`): keep them, or replace one with our own implementation behind the same port if it gets stuck.
 
-## Rodando localmente
+## Running locally
 
-Hoje roda o esqueleto. O compose ganha Postgres e ElasticMQ na fase 0.
+What runs today is the skeleton. The compose file gains Postgres and ElasticMQ in phase 0.
 
 ```bash
-cp .env.example .env    # preencher GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET
+cp .env.example .env    # fill GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
 npm install
-npm run start:dev       # http://localhost:3000, Swagger em /docs
-npm test                # unitários e e2e, sem infraestrutura
-npm run test:cov        # piso de 80%
+npm run start:dev       # http://localhost:3000, Swagger at /docs
+npm test                # unit and e2e tests, no infrastructure needed
+npm run test:cov        # 80% floor
 npm run lint
 docker compose up --build   # API + Jaeger (http://localhost:16686)
 ```
 
-A instrumentação OpenTelemetry carrega com `node --import ./dist/instrumentation.js`, já embutido nos scripts e no Dockerfile.
+The OpenTelemetry instrumentation loads with `node --import ./dist/instrumentation.js`, already wired into the scripts and the Dockerfile.
